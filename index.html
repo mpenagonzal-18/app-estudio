@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Estudio · Temarios con IA</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--tx:#1c1c1a;--mu:#6b6b66;--bd:#e2e2dc;--ac:#2f5fd0;--ok:#1e8e4e;--ko:#c0392b}
+@media(prefers-color-scheme:dark){:root{--bg:#171715;--card:#222220;--tx:#eeeee9;--mu:#9a9a93;--bd:#37372f;--ac:#6f94f0;--ok:#46c17c;--ko:#ef6f60}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--tx);display:flex;min-height:100vh}
+aside{width:260px;border-right:1px solid var(--bd);padding:16px;flex-shrink:0}
+main{flex:1;padding:24px;max-width:860px;margin:0 auto;min-width:0}
+h1{font-size:18px;margin:0 0 12px}h2{margin:0 0 8px}
+button{font:inherit;background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}button:disabled{opacity:.5}
+input[type=text]{font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);width:100%}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin:12px 0}
+.proj{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between}
+.proj.on{background:var(--card);border:1px solid var(--bd)}.mu{color:var(--mu);font-size:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.opt{display:block;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;margin:6px 0;cursor:pointer}
+.opt.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}.opt.ko{border-color:var(--ko);background:color-mix(in srgb,var(--ko) 15%,transparent)}
+.md h2,.md h3{margin:16px 0 6px}.md p{margin:8px 0}.err{color:var(--ko)}
+@media(max-width:700px){body{flex-direction:column}aside{width:100%;border-right:0;border-bottom:1px solid var(--bd)}}
+</style></head><body>
+<aside><h1>📚 Mis proyectos</h1><div class="row" style="margin-bottom:10px"><input type="text" id="np" placeholder="Nuevo proyecto…"><button onclick="addProject()">+</button></div><div id="list"></div></aside>
+<main id="main"></main>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+let S={projects:[],cur:null,topic:null,view:"home",busy:"",err:""};
+try{S.projects=JSON.parse(localStorage.getItem("estudio")||"[]")}catch(e){}
+const $=id=>document.getElementById(id), uid=()=>Math.random().toString(36).slice(2,9);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function save(){try{localStorage.setItem("estudio",JSON.stringify(S.projects))}catch(e){S.err="Almacenamiento lleno: borra proyectos antiguos."}}
+const P=()=>S.projects.find(p=>p.id===S.cur);
+function md(t){return esc(t).split(/\n{2,}/).map(b=>{b=b.trim();
+ if(/^###? /.test(b)||/^## /.test(b))return b.replace(/^(#{2,3}) (.*)$/gm,(m,h,x)=>`<h${h.length}>${x}</h${h.length}>`);
+ if(/^[-*] /m.test(b))return "<ul>"+b.split("\n").map(l=>"<li>"+l.replace(/^[-*] /,"")+"</li>").join("")+"</ul>";
+ return "<p>"+b.replace(/\n/g,"<br>")+"</p>"}).join("").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`(.+?)`/g,"<code>$1</code>")}
+async function ai(prompt,max){const r=await fetch("/.netlify/functions/ai",{method:"POST",body:JSON.stringify({prompt,max_tokens:max})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Error "+r.status);return d.text}
+function parseJSON(t){const m=t.match(/[\[{][\s\S]*[\]}]/);return JSON.parse(m?m[0]:t)}
+const ctx=p=>p.files.map(f=>`### ${f.name}\n${f.text}`).join("\n\n").slice(0,90000);
+function addProject(){const n=$("np").value.trim();if(!n)return;const p={id:uid(),name:n,files:[],topics:[]};S.projects.push(p);S.cur=p.id;S.view="home";save();render()}
+function delProject(id,e){e.stopPropagation();if(!confirm("¿Borrar proyecto?"))return;S.projects=S.projects.filter(p=>p.id!==id);if(S.cur===id)S.cur=null;save();render()}
+async function upload(inp){const p=P();S.busy="Leyendo PDFs…";render();
+ try{for(const f of inp.files){const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;let t="";
+  for(let i=1;i<=pdf.numPages;i++){const pg=await pdf.getPage(i);t+=(await pg.getTextContent()).items.map(x=>x.str).join(" ")+"\n"}
+  if(t.trim().length<50)throw new Error(f.name+": no tiene texto (¿es un escaneo?)");p.files.push({name:f.name,text:t})}
+  save();S.err=""}catch(e){S.err=e.message}S.busy="";render()}
+async function genTopics(){const p=P();S.busy="Analizando el temario…";S.err="";render();
+ try{const r=parseJSON(await ai(`Eres un profesor experto. A partir del temario siguiente, extrae la lista ordenada de temas de estudio (entre 5 y 20). Responde SOLO con un array JSON: [{"title":"...","summary":"una frase"}].\n\n${ctx(p)}`,2000));
+  p.topics=r.map(t=>({id:uid(),title:t.title,summary:t.summary||"",explanation:"",quiz:null}));save()}catch(e){S.err=e.message}S.busy="";render()}
+function openTopic(id){S.topic=id;S.view="topic";S.err="";render()}
+const T=()=>P().topics.find(t=>t.id===S.topic);
+async function explain(){const p=P(),t=T();S.busy="Preparando explicación…";S.err="";render();
+ try{t.explanation=await ai(`Eres un profesor claro y didáctico. Explica en español el tema «${t.title}» basándote en este temario. Estructura en markdown: ## Idea clave, ## Explicación paso a paso (con ejemplos), ## Errores típicos, ## Resumen en 5 puntos. Usa solo información coherente con el temario.\n\nTEMARIO:\n${ctx(p)}`,2500);t.quiz=null;save()}catch(e){S.err=e.message}S.busy="";render()}
+async function makeQuiz(){const p=P(),t=T();S.busy="Generando test…";S.err="";render();
+ try{const q=parseJSON(await ai(`Crea un test de 8 preguntas de opción múltiple (4 opciones, solo una correcta) sobre «${t.title}», basado en el temario y en esta explicación. Dificultad creciente. Responde SOLO con JSON: [{"q":"...","options":["a","b","c","d"],"answer":0,"why":"breve justificación"}] donde answer es el índice (0-3) de la correcta.\n\nEXPLICACIÓN:\n${t.explanation}\n\nTEMARIO:\n${ctx(p).slice(0,50000)}`,3000));
+  t.quiz={qs:q,ans:{},done:false};save()}catch(e){S.err=e.message}S.busy="";render()}
+function pick(i,j){const q=T().quiz;if(q.done)return;q.ans[i]=j;save();render()}
+function grade(){const q=T().quiz;q.done=true;q.score=q.qs.filter((x,i)=>q.ans[i]===x.answer).length;save();render()}
+function render(){
+ $("list").innerHTML=S.projects.map(p=>`<div class="proj ${p.id===S.cur?"on":""}" onclick="S.cur='${p.id}';S.view='home';render()"><span>${esc(p.name)}</span><span class="mu" onclick="delProject('${p.id}',event)">✕</span></div>`).join("")||'<p class="mu">Aún no hay proyectos.</p>';
+ const m=$("main"),p=P();
+ if(!p){m.innerHTML='<h2>Bienvenido</h2><p class="mu">Crea un proyecto, sube los PDFs de tu temario y la IA explicará cada tema y te hará un test.</p>';return}
+ const busy=S.busy?`<p class="mu">⏳ ${S.busy}</p>`:"",err=S.err?`<p class="err">${esc(S.err)}</p>`:"";
+ if(S.view==="topic"){const t=T(),q=t.quiz;
+  let h=`<button class="sec" onclick="S.view='home';render()">← ${esc(p.name)}</button><h2 style="margin-top:12px">${esc(t.title)}</h2>${busy}${err}`;
+  h+=`<div class="row"><button ${S.busy?"disabled":""} onclick="explain()">${t.explanation?"Regenerar explicación":"Explicar tema"}</button>${t.explanation?`<button class="sec" ${S.busy?"disabled":""} onclick="makeQuiz()">${q?"Nuevo test":"Hacer test"}</button>`:""}</div>`;
+  if(t.explanation)h+=`<div class="card md">${md(t.explanation)}</div>`;
+  if(q){h+=`<h2>Test</h2>`+q.qs.map((x,i)=>`<div class="card"><b>${i+1}. ${esc(x.q)}</b>`+x.options.map((o,j)=>{let c="";if(q.done)c=j===x.answer?"ok":(q.ans[i]===j?"ko":"");
+    return `<label class="opt ${c}"><input type="radio" ${q.ans[i]===j?"checked":""} ${q.done?"disabled":""} onchange="pick(${i},${j})"> ${esc(o)}</label>`}).join("")+(q.done?`<p class="mu">💡 ${esc(x.why||"")}</p>`:"")+`</div>`).join("");
+   h+=q.done?`<div class="card"><b>Resultado: ${q.score}/${q.qs.length}</b></div>`:`<button onclick="grade()" ${Object.keys(q.ans).length<q.qs.length?"disabled":""}>Corregir</button>`}
+  m.innerHTML=h;return}
+ m.innerHTML=`<h2>${esc(p.name)}</h2>${busy}${err}<div class="card"><b>Temario (PDF)</b><p class="mu">${p.files.length?p.files.map(f=>esc(f.name)+" ("+Math.round(f.text.length/1000)+"k car.)").join("<br>"):"Sin archivos."}</p><input type="file" accept="application/pdf" multiple onchange="upload(this)"></div>
+ <div class="row"><button ${!p.files.length||S.busy?"disabled":""} onclick="genTopics()">${p.topics.length?"Regenerar temas":"Generar temas"}</button></div>
+ ${p.topics.map((t,i)=>`<div class="card" style="cursor:pointer" onclick="openTopic('${t.id}')"><b>${i+1}. ${esc(t.title)}</b> ${t.quiz?.done?`<span class="mu">· test ${t.quiz.score}/${t.quiz.qs.length}</span>`:t.explanation?'<span class="mu">· explicado</span>':""}<div class="mu">${esc(t.summary)}</div></div>`).join("")}`}
+render();
+</script></body></html>
